@@ -13,6 +13,9 @@ use crate::{
     transfer::{ConflictPolicy, ProgressMode},
 };
 
+#[cfg(test)]
+mod overwrite_tests;
+
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct PushResult {
     pub repo: String,
@@ -88,9 +91,8 @@ impl PushService {
                 match resolve_conflict_policy(policy, &resolved.path)? {
                     ConflictPolicy::Overwrite => {
                         overwritten = true;
-                        let update_link = self
-                            .client
-                            .get_update_link(&resolved.repo_id, &final_remote_path)?;
+                        let update_link =
+                            self.client.get_update_link(&resolved.repo_id, parent_dir)?;
                         self.client.update_file(
                             &update_link,
                             local,
