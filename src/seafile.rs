@@ -509,10 +509,10 @@ impl SeafileClient {
         )
     }
 
-    pub fn get_update_link(&self, repo_id: &str, path: &str) -> Result<String> {
+    pub fn get_update_link(&self, repo_id: &str, parent_dir: &str) -> Result<String> {
         self.get_text_endpoint(
             &format!("{}/api2/repos/{repo_id}/update-link/", self.base_url()),
-            &[("p", path)],
+            &[("p", parent_dir)],
         )
     }
 
@@ -698,14 +698,11 @@ impl SeafileClient {
 
             progress.finish_with_message(format!("upload {} complete", local_path.display()))?;
 
-            let uploaded = response
-                .json::<Vec<UploadedFile>>()
+            let body = response
+                .text()
                 .await
-                .context("failed to parse update response")?;
-            uploaded
-                .into_iter()
-                .next()
-                .ok_or_else(|| anyhow!("update response did not include file metadata"))
+                .context("failed to read update response")?;
+            parse_update_response(&body, target_file)
         })
     }
 
@@ -1367,6 +1364,38 @@ async fn cleanup_download_parts(destination: &Path, count: usize) {
         let path = part_download_path(destination, index);
         let _ = fs::remove_file(path).await;
     }
+}
+
+fn parse_update_response(body: &str, target_file: &str) -> Result<UploadedFile> {
+    let body = body.trim();
+    if body.starts_with('[') {
+        let uploaded: Vec<UploadedFile> =
+            serde_json::from_str(body).context("failed to parse update response")?;
+        return uploaded
+            .into_iter()
+            .next()
+            .ok_or_else(|| anyhow!("update response did not include file metadata"));
+    }
+
+    // Accept bare and JSON-quoted Seafile file IDs. THU's update-api returns
+    // a bare ID even with ret-json=1.
+    let id = if body.starts_with('"') {
+        serde_json::from_str::<String>(body).context("failed to parse update response")?
+    } else {
+        body.to_string()
+    };
+    if id.len() != 40 || !id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        bail!("invalid file ID in update response");
+    }
+    Ok(UploadedFile {
+        name: target_file
+            .rsplit('/')
+            .next()
+            .unwrap_or(target_file)
+            .to_string(),
+        id: Some(id),
+        size: None,
+    })
 }
 
 async fn progress_file_part(
